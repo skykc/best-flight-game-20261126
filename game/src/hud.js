@@ -1,107 +1,163 @@
-// MERIDIAN SKIES — hud.js
-// HUD DOM: angka BESAR yang terbaca dari jauh (ALT / SPD / HDG),
-// throttle bar, fuel gauge, damage, kartu misi + progres stage,
-// kompas strip, peringatan stall / low-fuel, banner tengah, skor.
-// Panel gelap semi-transparan = kontras tinggi di langit senja.
+// MERIDIAN SKIES — the DOM HUD. Big, short English labels, high contrast,
+// readable when the screenshot is shrunk to ~300 px.
+//   Top centre: mission banner (name + progress + timer + dots).
+//   Top left: mission panel. Top right: SCORE + TIME.
+//   Bottom left: THROTTLE / FUEL / DAMAGE bars.
+//   Bottom centre: ALTITUDE / AIRSPEED / HEADING boxes.
+//   Bottom right: big speed readout. Centre: stall warning + toasts.
 
-import { knots, feet } from './physics.js';
+import { formatTime, knots, feet, degrees } from './config.js';
 
-export function createHud() {
-  const el = (id) => document.getElementById(id);
-  const els = {
-    alt: el('hud-alt'), spd: el('hud-spd'), hdg: el('hud-hdg'),
-    thrFill: el('hud-thr-fill'), thrVal: el('hud-thr-val'),
-    fuelFill: el('hud-fuel-fill'), fuelVal: el('hud-fuel-val'),
-    dmgFill: el('hud-dmg-fill'), dmgVal: el('hud-dmg-val'),
-    missionName: el('hud-mission-name'), missionDesc: el('hud-mission-desc'),
-    missionProg: el('hud-mission-prog'), missionTarget: el('hud-mission-target'),
-    score: el('hud-score'), timer: el('hud-timer'), clock: el('hud-clock'),
-    compass: el('hud-compass'), warn: el('hud-warn'),
-    banner: el('hud-banner'), bannerSub: el('hud-banner-sub'),
-    center: el('hud-center'), speedBig: el('hud-speed-big'),
-    objective: el('hud-objective'), dist: el('hud-dist'),
+function el(id) {
+  return document.getElementById(id);
+}
+
+function setBar(fillId, valId, pct, good) {
+  const fill = el(fillId);
+  const val = el(valId);
+  if (!fill || !val) return;
+  fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  fill.style.background = good ? '#3ddc84' : pct < 25 ? '#ff5252' : '#ffb52e';
+  val.textContent = `${Math.round(pct)}%`;
+}
+
+export function createHud(callbacks) {
+  let toastTimer = null;
+  let updateTimer = 0;
+
+  // Mission cards on the menu.
+  document.querySelectorAll('.mission-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      document.querySelectorAll('.mission-card').forEach((c) => c.classList.remove('selected'));
+      card.classList.add('selected');
+      callbacks.onSelectMission(card.dataset.mission);
+    });
+  });
+  el('start-btn').addEventListener('click', () => callbacks.onStart());
+  el('again-btn').addEventListener('click', () => callbacks.onAgain());
+  el('menu-btn').addEventListener('click', () => callbacks.onMenu());
+  el('retry-btn').addEventListener('click', () => callbacks.onRetry());
+  el('f-menu-btn').addEventListener('click', () => callbacks.onMenu());
+  el('btn-camera').addEventListener('click', () => callbacks.onCamera());
+  el('btn-mute').addEventListener('click', () => callbacks.onMute());
+  el('btn-pause').addEventListener('click', () => callbacks.onPause());
+
+  function setDots(total, done) {
+    const dots = el('banner-dots');
+    if (!dots) return;
+    dots.innerHTML = '';
+    for (let i = 0; i < total; i++) {
+      const d = document.createElement('span');
+      d.className = 'dot' + (i < done ? ' on' : '');
+      dots.appendChild(d);
+    }
+  }
+
+  return {
+    selectMission(id) {
+      document.querySelectorAll('.mission-card').forEach((c) => {
+        c.classList.toggle('selected', c.dataset.mission === id);
+      });
+    },
+    showMenu() {
+      el('menu').classList.remove('hidden');
+      el('complete').classList.add('hidden');
+      el('failed').classList.add('hidden');
+      el('hud').classList.add('hidden');
+      el('paused').classList.add('hidden');
+    },
+    hideMenu() {
+      el('menu').classList.add('hidden');
+      el('hud').classList.remove('hidden');
+    },
+    showComplete(m) {
+      el('c-rank').textContent = m.finalRank;
+      el('c-rank').className = `rank rank-${m.finalRank.toLowerCase()}`;
+      el('c-score').textContent = m.finalScore.toLocaleString('en-US');
+      el('c-mission').textContent = m.def.name;
+      el('c-stats').innerHTML =
+        `TIME <b>${formatTime(m.time)}</b> &nbsp;•&nbsp; ` +
+        `TIME BONUS <b>+${m.timeBonus.toLocaleString('en-US')}</b> &nbsp;•&nbsp; ` +
+        `FUEL BONUS <b>+${m.fuelBonus.toLocaleString('en-US')}</b>`;
+      el('complete').classList.remove('hidden');
+      el('hud').classList.add('hidden');
+      el('cockpit').classList.add('hidden');
+    },
+    showFailed(reason) {
+      el('f-reason').textContent = reason;
+      el('failed').classList.remove('hidden');
+      el('hud').classList.add('hidden');
+      el('cockpit').classList.add('hidden');
+    },
+    hideOverlays() {
+      el('complete').classList.add('hidden');
+      el('failed').classList.add('hidden');
+    },
+    showPaused(show) {
+      el('paused').classList.toggle('hidden', !show);
+    },
+    setCockpit(on) {
+      el('cockpit').classList.toggle('hidden', !on);
+    },
+    setMute(muted) {
+      el('btn-mute').textContent = muted ? 'SOUND OFF' : 'SOUND ON';
+    },
+    setCameraLabel(label) {
+      el('btn-camera').textContent = label;
+    },
+    toast(text) {
+      const t = el('toast');
+      t.textContent = text;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
+    },
+    // Called every frame; the DOM itself is refreshed at ~10 Hz.
+    update(dt, state) {
+      updateTimer -= dt;
+      if (updateTimer > 0) return;
+      updateTimer = 0.1;
+      const { mission, flight, camera } = state;
+      if (!mission || !flight) return;
+
+      el('banner-title').textContent = mission.def.name;
+      el('banner-sub').textContent = mission.bannerSub();
+      setDots(mission.total, mission.def.id === 'land' ? mission.stage : mission.passed);
+
+      el('pl-mission').textContent = mission.def.name;
+      el('pl-instruction').textContent = mission.def.instruction;
+      el('pl-progress').textContent = mission.progressText();
+      el('pl-next').textContent = mission.nextLabel();
+
+      el('pr-score').textContent = mission.score.toLocaleString('en-US');
+      el('pr-time').textContent = formatTime(mission.time);
+
+      setBar('bar-thr-fill', 'bar-thr-val', flight.throttle * 100, true);
+      setBar('bar-fuel-fill', 'bar-fuel-val', flight.fuel, flight.fuel > 25);
+      setBar('bar-dmg-fill', 'bar-dmg-val', 100 - flight.damage, flight.damage < 25);
+
+      el('g-alt').textContent = feet(flight.pos.y).toLocaleString('en-US');
+      el('g-spd').textContent = String(knots(flight.speed));
+      el('g-hdg').textContent = String(degrees(flight.heading)).padStart(3, '0');
+      el('speed-num').textContent = String(knots(flight.speed));
+
+      const warn = el('warn');
+      const showWarn = flight.stalled || (flight.speed < 33 && flight.pos.y > 5);
+      warn.classList.toggle('show', showWarn);
+      warn.textContent = flight.stalled ? '⚠ STALL — NOSE DOWN, ADD POWER' : '⚠ LOW SPEED';
+
+      // Cockpit gauges mirror the centre boxes.
+      el('c-alt').textContent = feet(flight.pos.y).toLocaleString('en-US');
+      el('c-spd').textContent = String(knots(flight.speed));
+      el('c-hdg').textContent = String(degrees(flight.heading)).padStart(3, '0');
+      // Attitude indicator: the ball rolls against the bank and slides with pitch.
+      const attBall = el('att-ball');
+      if (attBall) {
+        const bankDeg = flight.bank * 57.2958;
+        const pitchPx = Math.max(-24, Math.min(24, flight.pitch * 57.2958 * 0.9));
+        attBall.style.transform = `rotate(${-bankDeg}deg) translateY(${pitchPx}px)`;
+      }
+      el('cockpit').classList.toggle('hidden', camera !== 'cockpit');
+    },
   };
-  let bannerTimer = 0;
-
-  function showBanner(text, sub = '', seconds = 2.4) {
-    els.banner.textContent = text;
-    els.bannerSub.textContent = sub;
-    els.center.classList.remove('hidden');
-    bannerTimer = seconds;
-  }
-  function hideBanner() { els.center.classList.add('hidden'); }
-
-  function compassStrip(headingDeg) {
-    const pts = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-    let out = '';
-    for (let d = -60; d <= 60; d += 15) {
-      const h = ((Math.round(headingDeg + d) % 360) + 360) % 360;
-      const label = h % 45 === 0 ? pts[Math.round(h / 45) % 8] : String(h).padStart(3, '0');
-      const cls = d === 0 ? 'compass-now' : '';
-      out += '<span class="' + cls + '">' + label + '</span>';
-    }
-    return out;
-  }
-
-  function fmtTime(t) {
-    const m = Math.floor(t / 60), s = Math.floor(t % 60);
-    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-  }
-
-  function update(s, mission, dt) {
-    if (bannerTimer > 0) { bannerTimer -= dt; if (bannerTimer <= 0) hideBanner(); }
-    const hdgDeg = ((Math.round(-s.heading * 180 / Math.PI) % 360) + 360) % 360;
-    els.alt.textContent = feet(s.pos.y);
-    els.spd.textContent = knots(s.speed);
-    els.hdg.textContent = String(hdgDeg).padStart(3, '0');
-    els.thrFill.style.width = Math.round(s.throttle * 100) + '%';
-    els.thrVal.textContent = Math.round(s.throttle * 100) + '%';
-    els.fuelFill.style.width = Math.round(s.fuel) + '%';
-    els.fuelVal.textContent = Math.round(s.fuel) + '%';
-    els.fuelFill.classList.toggle('low', s.fuel < 25);
-    els.dmgFill.style.width = Math.round(s.damage) + '%';
-    els.dmgVal.textContent = Math.round(s.damage) + '%';
-    els.dmgFill.classList.toggle('bad', s.damage > 50);
-    els.missionName.textContent = mission.def().short;
-    els.missionDesc.textContent = mission.def().desc;
-    els.missionProg.textContent = mission.progressText();
-    const tgt = mission.nextTarget();
-    if (mission.done && mission.result) {
-      els.objective.textContent = '★ MISSION COMPLETE — RANK ' + mission.result.rank + '  •  ' + mission.result.total + ' PTS';
-      els.missionTarget.textContent = '▸ SELESAI ✓';
-    } else if (tgt) {
-      const d = Math.hypot(s.pos.x - tgt.x, s.pos.y - tgt.y, s.pos.z - tgt.z);
-      els.missionTarget.textContent = '▸ ' + tgt.label;
-      els.dist.textContent = Math.round(d) + ' m';
-      // Panah arah relatif: target di kiri / depan / kanan dari hidung pesawat.
-      const bearing = Math.atan2(-(tgt.x - s.pos.x), -(tgt.z - s.pos.z));
-      let rel = bearing - s.heading;
-      while (rel > Math.PI) rel -= Math.PI * 2;
-      while (rel < -Math.PI) rel += Math.PI * 2;
-      const arrowHint = rel < -0.35 ? '◀◀ BELOK KIRI' : rel > 0.35 ? 'BELOK KANAN ▶▶'
-        : Math.abs(rel) > Math.PI * 0.75 ? '▼ PUTAR BALIK' : '▲ LURUS';
-      els.objective.textContent = 'TARGET: ' + tgt.label + ' — ' + Math.round(d) + ' m  •  ' + arrowHint;
-    }
-    els.score.textContent = String(mission.score).padStart(5, '0');
-    els.timer.textContent = fmtTime(mission.time);
-    els.compass.innerHTML = compassStrip(hdgDeg);
-    els.speedBig.textContent = knots(s.speed);
-    // Peringatan.
-    const warns = [];
-    if (s.stalled) warns.push('⚠ STALL! TURUNKAN HIDUNG — TAMBAH THROTTLE');
-    if (s.fuel < 25 && s.fuel > 0) warns.push('⚠ LOW FUEL — LEWATI FUEL RING HIJAU');
-    if (s.fuel <= 0) warns.push('⛽ FUEL HABIS — GLIDE KE RUNWAY!');
-    if (s.damage > 60) warns.push('⚠ DAMAGE KRITIS — MENDARAT SEKARANG');
-    if (s.pos.y < 40 && s.speed > 40 && !s.onGround) warns.push('⚠ TERRAIN — NAIK!');
-    els.warn.textContent = warns.join('   •   ');
-    els.warn.classList.toggle('hidden', warns.length === 0);
-    // Jam permainan: golden hour 18:40.
-    els.clock.textContent = '18:40';
-  }
-
-  function setTitleMode(show) {
-    document.getElementById('hud').classList.toggle('title-mode', show);
-  }
-
-  return { update, showBanner, hideBanner, setTitleMode, fmtTime };
 }

@@ -1,351 +1,394 @@
-// MERIDIAN SKIES — main.js
-// Game loop + state machine: title → flying → complete / crash /
-// game over → restart. Kamera chase (halus, tidak pernah melawan
-// pilot) + kokpit (tombol C). Ring misi, fuel ring, partikel ledakan,
-// arah panah ke target, dan jembatan ke shots.js (?shot=).
+// MERIDIAN SKIES — entrypoint: renderer, cameras, input, game states and
+// the deterministic screenshot setups (?shot=cover|cockpit|play|end&seed=1).
+// The plane is flown from the chase camera or the cockpit camera; the menu
+// shows the plane circling the lagoon on autopilot behind it.
 
-import { WORLD, PLANE, heightAt, clamp } from './config.js';
-import { createInput } from './input.js';
+import { CONFIG, RINGS, RUNWAY, START } from './config.js';
 import { createWorld } from './world.js';
-import { createAircraft } from './aircraft.js';
-import { createFlightState, stepFlight, knots, feet } from './physics.js';
-import { createMissionManager } from './missions.js';
+import { createAircraft, createGuideRibbon } from './aircraft.js';
+import { createFlight } from './physics.js';
+import { MISSION_DEFS, createMission, defOf } from './missions.js';
 import { createHud } from './hud.js';
 import { createAudio } from './audio.js';
-import { applyShot } from './shots.js';
 
-const params = new URLSearchParams(location.search);
-const shotName = params.get('shot');
+const params = new URLSearchParams(window.location.search);
+const shot = params.get('shot');
+const seed = Number(params.get('seed') || 1) || 1;
 
 // ---------- Renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(innerWidth, innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+if ('outputColorSpace' in renderer && THREE.SRGBColorSpace) {
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+} else if ('outputEncoding' in renderer && THREE.sRGBEncoding) {
+  renderer.outputEncoding = THREE.sRGBEncoding;
+}
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, 6000);
-camera.position.set(0, 40, 560);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 9000);
 
-const world = createWorld(scene);
-const plane = createAircraft();
-scene.add(plane.group);
-
-// Lampu sorot kecil mengikuti pesawat (kokpit & senja).
-const planeLight = new THREE.PointLight(0xffd27a, 0.9, 60);
-scene.add(planeLight);
-
-// ---------- State ----------
-const flight = createFlightState();
-const mission = createMissionManager();
-const input = createInput();
-const hud = createHud();
+const world = createWorld(scene, seed);
+const aircraft = createAircraft();
+aircraft.group.rotation.order = 'YXZ';
+scene.add(aircraft.group);
+const ribbon = createGuideRibbon(scene);
+const flight = createFlight();
 const audio = createAudio();
-let state = 'title';           // title | flying | complete | crashed | gameover
-let cameraMode = 'chase';      // chase | cockpit
-let crashTime = 0;
-let stallAlarmAt = 0;
 
-// ---------- Ring misi & fuel ring (mesh dunia) ----------
-const ringGroup = new THREE.Group();
-scene.add(ringGroup);
-const ringMeshes = [];
-const fuelMeshes = [];
-const RING_GEO = new THREE.TorusGeometry(20, 2.2, 10, 28);
-const RING_MAT = new THREE.MeshBasicMaterial({ color: 0xffc93c });
-const RING_DIM = new THREE.MeshBasicMaterial({ color: 0x8a6a2a, transparent: true, opacity: 0.55 });
-const FUEL_GEO = new THREE.TorusGeometry(16, 1.8, 10, 28);
-const FUEL_MAT = new THREE.MeshBasicMaterial({ color: 0x39d353 });
+let mission = null;
+let selectedMission = 'ring';
+let state = 'menu'; // menu | playing | paused | complete | failed
+let cameraMode = 'chase'; // chase | cockpit
+let frozen = false; // shot mode: the plane holds still for the photo
+let shotLookAt = null;
+let shotCamSide = 0;
+let shotCamDist = 24; // chase distance; the cover shot pulls in closer so the plane reads big
+let frameCount = 0;
+let menuAngle = 0;
 
-function buildMissionMeshes() {
-  while (ringGroup.children.length) {
-    const c = ringGroup.children.pop();
-    c.geometry?.dispose?.();
-  }
-  ringMeshes.length = 0; fuelMeshes.length = 0;
-  for (const t of mission.targets()) {
-    const m = new THREE.Mesh(RING_GEO, RING_MAT.clone());
-    m.position.set(t.x, t.y, t.z);
-    m.rotation.y = Math.PI / 2;
-    ringGroup.add(m); ringMeshes.push(m);
-  }
-  for (const f of mission.fuelRingSpots) {
-    const m = new THREE.Mesh(FUEL_GEO, FUEL_MAT.clone());
-    m.position.set(f.x, f.y, f.z);
-    m.rotation.y = Math.PI / 2;
-    ringGroup.add(m); fuelMeshes.push(m);
-  }
-}
-buildMissionMeshes();
+const input = { roll: 0, pitch: 0, throttleUp: false, throttleDown: false };
+const keys = new Set();
 
-// Panah penunjuk target di atas pesawat (selalu terlihat).
-const arrow = new THREE.Mesh(
-  new THREE.ConeGeometry(2.2, 7, 6),
-  new THREE.MeshBasicMaterial({ color: 0xffc93c }),
-);
-scene.add(arrow);
+// ---------- HUD ----------
+const hud = createHud({
+  onSelectMission(id) {
+    selectedMission = id;
+    audio.unlock();
+    audio.click();
+  },
+  onStart() {
+    audio.unlock();
+    audio.click();
+    startMission(selectedMission);
+  },
+  onAgain() {
+    audio.click();
+    startMission(mission ? mission.id : selectedMission);
+  },
+  onMenu() {
+    audio.click();
+    toMenu();
+  },
+  onRetry() {
+    audio.click();
+    startMission(mission ? mission.id : selectedMission);
+  },
+  onCamera() {
+    toggleCamera();
+  },
+  onMute() {
+    audio.setMuted(!audio.isMuted());
+    hud.setMute(audio.isMuted());
+  },
+  onPause() {
+    togglePause();
+  },
+});
+hud.selectMission('ring');
 
-// Partikel ledakan.
-const PARTICLES = 220;
-const pGeo = new THREE.BufferGeometry();
-const pPos = new Float32Array(PARTICLES * 3);
-const pVel = [];
-pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-const pMat = new THREE.PointsMaterial({ color: 0xff7a1a, size: 4, transparent: true, opacity: 0 });
-const particles = new THREE.Points(pGeo, pMat);
-scene.add(particles);
-let particleLife = 0;
-let shake = 0; // guncangan kamera saat crash / hard landing
-
-// Jejak asap tipis di ujung sayap saat kecepatan tinggi (contrail).
-const TRAIL_N = 90;
-const trailGeo = new THREE.BufferGeometry();
-const trailPos = new Float32Array(TRAIL_N * 3);
-trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
-const trail = new THREE.Line(trailGeo,
-  new THREE.LineBasicMaterial({ color: 0xffe9c9, transparent: true, opacity: 0.55 }));
-trail.frustumCulled = false;
-scene.add(trail);
-let trailHead = 0, trailTick = 0;
-
-function pushTrailPoint() {
-  trailTick++;
-  if (trailTick % 2 !== 0) return; // separuh laju — jejak lebih panjang
-  const i = trailHead % TRAIL_N;
-  trailPos[i * 3] = flight.pos.x; trailPos[i * 3 + 1] = flight.pos.y; trailPos[i * 3 + 2] = flight.pos.z;
-  trailHead++;
-  trailGeo.setDrawRange(0, Math.min(trailHead, TRAIL_N));
-  trailGeo.attributes.position.needsUpdate = true;
+// ---------- State changes ----------
+function startMission(id) {
+  if (mission) mission.dispose();
+  mission = createMission(id, scene);
+  flight.reset();
+  ribbon.hide();
+  cameraMode = 'chase';
+  hud.setCameraLabel('COCKPIT CAM');
+  hud.hideOverlays();
+  hud.hideMenu();
+  hud.setCockpit(false);
+  state = 'playing';
+  audio.unlock();
 }
 
-function explode() {
-  for (let i = 0; i < PARTICLES; i++) {
-    pPos[i * 3] = flight.pos.x; pPos[i * 3 + 1] = flight.pos.y; pPos[i * 3 + 2] = flight.pos.z;
-    const a = Math.random() * Math.PI * 2, b = Math.random() * Math.PI - Math.PI / 2;
-    const sp = 12 + Math.random() * 42;
-    pVel[i] = [Math.cos(a) * Math.cos(b) * sp, Math.sin(b) * sp + 14, Math.sin(a) * Math.cos(b) * sp];
+function toMenu() {
+  if (mission) {
+    mission.dispose();
+    mission = null;
   }
-  pGeo.attributes.position.needsUpdate = true;
-  pMat.opacity = 1;
-  particleLife = 1.6;
-  plane.group.visible = false;
+  flight.reset();
+  ribbon.hide();
+  hud.showMenu();
+  hud.setCockpit(false);
+  state = 'menu';
 }
 
-// ---------- API untuk shots.js ----------
-const game = {
-  flight, mission, camera,
-  setState(s) { state = s; document.getElementById('title').classList.toggle('hidden', s !== 'title'); hud.setTitleMode(s === 'title'); },
-  setCameraMode(m) { cameraMode = m; },
-  setFlight(x, y, z) { flight.pos.set(x, y, z); flight.onGround = false; flight.crashed = false; },
-  refreshMissionMeshes() { buildMissionMeshes(); syncRingVisibility(); },
-  showBanner(t, s, sec) { hud.showBanner(t, s, sec); },
+function toggleCamera() {
+  if (state !== 'playing') return;
+  cameraMode = cameraMode === 'chase' ? 'cockpit' : 'chase';
+  hud.setCameraLabel(cameraMode === 'chase' ? 'COCKPIT CAM' : 'CHASE CAM');
+  hud.setCockpit(cameraMode === 'cockpit');
+  audio.click();
+}
+
+function togglePause() {
+  if (state === 'playing') {
+    state = 'paused';
+    hud.showPaused(true);
+  } else if (state === 'paused') {
+    state = 'playing';
+    hud.showPaused(false);
+  }
+}
+
+function crash(reason) {
+  state = 'failed';
+  audio.crash();
+  audio.updateEngine(0, 0);
+  hud.showFailed(reason);
+}
+
+// ---------- Input ----------
+const KEYMAP = {
+  ArrowUp: 'pitchUp', KeyW: 'pitchUp',
+  ArrowDown: 'pitchDown', KeyS: 'pitchDown',
+  ArrowLeft: 'rollLeft', KeyA: 'rollLeft',
+  ArrowRight: 'rollRight', KeyD: 'rollRight',
+  ShiftLeft: 'thrUp', ShiftRight: 'thrUp', Equal: 'thrUp',
+  ControlLeft: 'thrDown', ControlRight: 'thrDown', Minus: 'thrDown',
 };
 
-// ---------- Sinkronisasi visual misi ----------
-function syncRingVisibility() {
-  const targets = mission.targets();
-  ringMeshes.forEach((m, i) => {
-    const passed = mission.current !== 2 && i < mission.stage;
-    m.visible = !passed && !mission.done;
-    const isNext = i === mission.stage && mission.current !== 2;
-    m.material.color.setHex(isNext ? 0xffc93c : 0x8a6a2a);
-    m.material.opacity = isNext ? 1 : 0.55;
-    m.scale.setScalar(isNext ? 1 + Math.sin(performance.now() / 300) * 0.06 : 1);
-  });
-  fuelMeshes.forEach((m, i) => { m.visible = true; m.rotation.z += 0.005; });
-  // Panah target — disembunyikan di kokpit (ia tepat di depan kamera
-  // dan menutupi pandangan), terlihat di chase view.
-  const t = mission.nextTarget();
-  if (t && !mission.done && state === 'flying' && cameraMode !== 'cockpit') {
-    arrow.visible = true;
-    const dx = t.x - flight.pos.x, dy = t.y - flight.pos.y, dz = t.z - flight.pos.z;
-    const d = Math.hypot(dx, dy, dz) || 1;
-    arrow.position.copy(flight.pos).add(new THREE.Vector3(dx / d * 30, dy / d * 30 + 4, dz / d * 30));
-    arrow.lookAt(t.x, t.y, t.z);
-    arrow.rotateX(Math.PI / 2);
-  } else arrow.visible = false;
-}
-
-// ---------- Restart / ganti misi ----------
-function restart() {
-  const keep = mission.current;
-  Object.assign(flight, createFlightState());
-  flight.pos.set(0, WORLD.runwayY + 1.5, 500);
-  mission.select(keep);
-  plane.group.visible = true;
-  pMat.opacity = 0; particleLife = 0;
-  state = 'flying';
-  document.getElementById('title').classList.add('hidden');
-  document.getElementById('end').classList.add('hidden');
-  buildMissionMeshes();
-  hud.showBanner(mission.def().name, 'TEKAN 1/2/3 UNTUK GANTI MISI  •  C = KAMERA', 3);
-}
-
-input.on('restart', () => { if (state !== 'title') restart(); });
-input.on('camera', () => { cameraMode = cameraMode === 'chase' ? 'cockpit' : 'chase'; });
-input.on('mission', () => { mission.select((mission.current + 1) % 3); buildMissionMeshes(); });
-input.on('selectMission', (i) => {
-  mission.select(i); buildMissionMeshes();
-  if (state === 'title') startGame();
-  else hud.showBanner(mission.def().name, mission.def().desc, 3);
+window.addEventListener('keydown', (e) => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  keys.add(e.code);
+  if (e.code === 'KeyC') toggleCamera();
+  if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
+  if (e.code === 'KeyM') {
+    audio.setMuted(!audio.isMuted());
+    hud.setMute(audio.isMuted());
+  }
+  if (e.code === 'KeyR' && (state === 'playing' || state === 'failed' || state === 'complete')) {
+    startMission(mission ? mission.id : selectedMission);
+  }
+  if (state === 'menu') {
+    if (e.code === 'Digit1') { selectedMission = 'ring'; hud.selectMission('ring'); }
+    if (e.code === 'Digit2') { selectedMission = 'tour'; hud.selectMission('tour'); }
+    if (e.code === 'Digit3') { selectedMission = 'land'; hud.selectMission('land'); }
+    if (e.code === 'Enter') startMission(selectedMission);
+  }
+  if (state === 'complete' || state === 'failed') {
+    if (e.code === 'Enter') startMission(mission ? mission.id : selectedMission);
+  }
+  audio.unlock();
 });
-input.on('confirm', () => { if (state === 'title') startGame(); });
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('pointerdown', () => audio.unlock(), { once: false });
 
-function startGame() {
-  state = 'flying';
-  document.getElementById('title').classList.add('hidden');
-  hud.showBanner(mission.def().name, mission.def().desc, 3.2);
-  audio.resume();
+function readInput() {
+  const has = (...codes) => codes.some((c) => keys.has(c));
+  input.roll = (has('ArrowRight', 'KeyD') ? 1 : 0) - (has('ArrowLeft', 'KeyA') ? 1 : 0);
+  input.pitch = (has('ArrowUp', 'KeyW') ? 1 : 0) - (has('ArrowDown', 'KeyS') ? 1 : 0);
+  input.throttleUp = has('ShiftLeft', 'ShiftRight', 'Equal');
+  input.throttleDown = has('ControlLeft', 'ControlRight', 'Minus');
 }
 
-// ---------- End screen ----------
-function showEnd(title, lines) {
-  document.getElementById('end-title').textContent = title;
-  document.getElementById('end-lines').innerHTML = lines.map((l) => '<div>' + l + '</div>').join('');
-  document.getElementById('end').classList.remove('hidden');
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ---------- Camera ----------
+function updateCamera(dt) {
+  const fwd = flight.forward();
+  const right = flight.right();
+  if (cameraMode === 'cockpit') {
+    aircraft.group.visible = false;
+    ribbon.hide(); // the guide ribbon would fill the windshield from inside
+    const pos = flight.pos.clone().addScaledVector(fwd, 2.4);
+    pos.y += 1.35;
+    camera.position.copy(pos);
+    const look = flight.pos.clone().addScaledVector(fwd, 60);
+    look.y -= 1.0;
+    camera.lookAt(look);
+    return;
+  }
+  aircraft.group.visible = true;
+  const pos = flight.pos.clone().addScaledVector(fwd, -shotCamDist).addScaledVector(right, shotCamSide);
+  pos.y += 7;
+  if (frozen) {
+    camera.position.copy(pos);
+  } else {
+    camera.position.lerp(pos, 1 - Math.pow(0.002, dt));
+  }
+  const look = shotLookAt
+    ? shotLookAt.clone()
+    : flight.pos.clone().addScaledVector(fwd, 26).add(new THREE.Vector3(0, 1, 0));
+  camera.lookAt(look);
 }
 
-// ---------- Loop ----------
+// ---------- Deterministic screenshot setups ----------
+function placeFlight(pos, heading, pitch, bank, speed, throttle) {
+  flight.pos.set(pos.x, pos.y, pos.z);
+  flight.heading = heading;
+  flight.pitch = pitch;
+  flight.bank = bank;
+  flight.speed = speed;
+  flight.throttle = throttle;
+  flight.fuel = 100;
+  flight.damage = 0;
+  flight.stalled = false;
+  flight.status = 'ok';
+}
+
+function setupShot(kind) {
+  frozen = true;
+  hud.hideMenu();
+  hud.hideOverlays();
+  state = 'playing';
+  const def = defOf('ring');
+
+  if (kind === 'cover') {
+    // Banking ~30 deg toward the big gold ring 4, guide ribbon glowing,
+    // banner reading RING 4 OF 8, timer 01:08.
+    mission = createMission('ring', scene);
+    mission.passed = 3;
+    mission.score = 3000;
+    const r3 = RINGS[2];
+    const r4 = RINGS[3];
+    const d = new THREE.Vector3(r4.x - r3.x, r4.y - r3.y, r4.z - r3.z).normalize();
+    const pos = new THREE.Vector3(r4.x, r4.y, r4.z).addScaledVector(d, -95);
+    placeFlight(pos, Math.atan2(d.x, d.z), Math.asin(d.y), 0.52, 72, 0.85);
+    mission.update(flight, 0);
+    mission.time = 68;
+    mission.targetPos = new THREE.Vector3(r4.x, r4.y, r4.z);
+    shotCamSide = 9;
+    shotCamDist = 18; // pull the chase camera in: the plane must read at ~300 px wide, fully in frame
+    shotLookAt = new THREE.Vector3(r4.x, r4.y + 2, r4.z);
+    cameraMode = 'chase';
+  } else if (kind === 'cockpit') {
+    mission = createMission('ring', scene);
+    // 80 m SOUTH of ring 1 (z -220 is south of ring 1 at z -300), nose on it.
+    placeFlight(new THREE.Vector3(0, 135, -220), Math.PI, 0.02, 0, 65, 0.8);
+    mission.update(flight, 0);
+    mission.time = 32;
+    cameraMode = 'cockpit';
+    hud.setCockpit(true);
+  } else if (kind === 'play') {
+    // Mid-flight on the lagoon, 5 rings down, chasing ring 6.
+    mission = createMission('ring', scene);
+    mission.passed = 5;
+    mission.score = 5000;
+    const r5 = RINGS[4];
+    const r6 = RINGS[5];
+    const d = new THREE.Vector3(r6.x - r5.x, r6.y - r5.y, r6.z - r5.z).normalize();
+    const pos = new THREE.Vector3(r6.x, r6.y, r6.z).addScaledVector(d, -110);
+    placeFlight(pos, Math.atan2(d.x, d.z), Math.asin(d.y), 0.35, 68, 0.8);
+    mission.update(flight, 0);
+    mission.time = 107;
+    mission.targetPos = new THREE.Vector3(r6.x, r6.y, r6.z);
+    shotCamSide = 0;
+    cameraMode = 'chase';
+  } else if (kind === 'end') {
+    // Mission complete: rank S, big score, plane flying on over the islands.
+    mission = createMission('ring', scene);
+    mission.passed = 8;
+    mission.score = 10200;
+    mission.time = 134;
+    flight.fuel = 61;
+    mission.update(flight, 0); // marks every ring done (green, no label)
+    mission.finish(flight);
+    placeFlight(new THREE.Vector3(0, 170, -1050), Math.PI, 0.03, 0.18, 60, 0.7);
+    shotCamSide = 0;
+    cameraMode = 'chase';
+    hud.showComplete(mission);
+    state = 'complete';
+  }
+
+  // Build the guide ribbon once for the frozen frame (not in cockpit view).
+  if (mission && mission.targetPos && cameraMode !== 'cockpit') {
+    const nose = flight.pos.clone().addScaledVector(flight.forward(), 12);
+    ribbon.update(1, nose, mission.targetPos.clone());
+  }
+  // Sync the HUD immediately so the first frame is already correct.
+  if (mission) hud.update(1, { mission, flight, camera: cameraMode });
+}
+
+// ---------- Main loop ----------
 const clock = new THREE.Clock();
 let elapsed = 0;
-let shotReadySent = false;
 
 function animate() {
   requestAnimationFrame(animate);
-  // Fixed-timestep substeps: di headless (SwiftShader ~2 fps) satu frame
-  // bisa 0,5 detik — tanpa substep, waktu game hanya berjalan 1/10
-  // kecepatan nyata dan pesawat nyaris tidak bergerak. Dengan substep
-  // 1/60 (maks 30/frame), waktu game mengikuti waktu nyata di fps berapa
-  // pun; di 60 fps nyata perilakunya identik (1 substep/frame).
-  const rawDt = Math.min(clock.getDelta(), 0.6);
-  const dt = Math.min(rawDt, 0.1); // dt visual (kamera/HUD/dunia)
-  elapsed += rawDt;
+  const dt = Math.min(clock.getDelta(), 0.05);
+  elapsed += dt;
+  frameCount++;
+
+  if (state === 'menu') {
+    // Autopilot: gentle right bank, circling the lagoon for the menu backdrop.
+    flight.update(dt, { roll: 0.55, pitch: 0, throttleUp: false, throttleDown: false }, {
+      groundHeightAt: world.groundHeightAt,
+      runway: null,
+      landing: false,
+    });
+    flight.throttle = 0.55;
+    menuAngle += dt;
+  } else if (state === 'playing' && !frozen) {
+    readInput();
+    const status = flight.update(dt, input, {
+      groundHeightAt: world.groundHeightAt,
+      runway: RUNWAY,
+      landing: mission && mission.id === 'land',
+    });
+    if (status === 'crashed-water') {
+      crash('DITCHED IN THE SEA — WATCH YOUR ALTITUDE');
+    } else if (status === 'crashed-terrain') {
+      crash('CRASHED INTO TERRAIN — EASE OFF THE THROTTLE ON APPROACH');
+    }
+    if (mission && state === 'playing') {
+      const events = mission.update(flight, dt);
+      for (const ev of events) {
+        hud.toast(ev.text);
+        if (ev.kind === 'ring') audio.ring();
+        else if (ev.kind === 'landmark') audio.landmark();
+        else if (ev.kind === 'landed') audio.touchdown();
+        else audio.click();
+      }
+      if (mission.done) {
+        state = 'complete';
+        audio.fanfare();
+        audio.updateEngine(0, 0);
+        hud.showComplete(mission);
+      }
+    }
+    if (mission && mission.targetPos && state === 'playing') {
+      const nose = flight.pos.clone().addScaledVector(flight.forward(), 12);
+      ribbon.update(dt, nose, mission.targetPos.clone());
+    }
+    if (flight.stalled) audio.stall(dt);
+    audio.updateEngine(flight.throttle, flight.speed / CONFIG.maxSpeed);
+  }
+
+  // Plane pose follows the flight state.
+  aircraft.group.position.copy(flight.pos);
+  aircraft.group.rotation.y = flight.heading;
+  aircraft.group.rotation.x = -flight.pitch;
+  aircraft.group.rotation.z = -flight.bank;
+  aircraft.prop.rotation.z += dt * (4 + flight.throttle * 34);
+
   world.update(dt, elapsed);
-
-  if (state === 'flying' && !shotName) {
-    // Mode ?shot= membekukan simulasi: adegan screenshot harus
-    // deterministik — tanpanya pesawat melaju ~100 m sebelum
-    // __shotReady dan cover kehilangan momen ring-nya.
-    const steps = Math.min(30, Math.max(1, Math.round(rawDt / (1 / 60))));
-    let ev = null;
-    for (let k = 0; k < steps && !flight.crashed && !mission.done; k++) {
-      stepFlight(flight, input.state, 1 / 60);
-      const e = mission.update(flight.pos, flight);
-      if (e && !ev) ev = e;
-    }
-    if (ev) {
-      if (ev.type === 'ring') { audio.ring(); hud.showBanner('RING ' + ev.stage + ' ✓', '+' + 250 + ' PTS', 1.4); }
-      if (ev.type === 'checkpoint') { audio.checkpoint(); hud.showBanner('CHECKPOINT ✓', '+' + 400 + ' PTS', 1.4); }
-      if (ev.type === 'fuel') { audio.checkpoint(); hud.showBanner('+25 FUEL', 'FUEL RING HIJAU!', 1.4); }
-      if (ev.type === 'complete') { audio.landing(); }
-      if (ev.type === 'landed') { audio.landing(); }
-    }
-    if (flight.stalled && elapsed - stallAlarmAt > 1.2) { audio.alarm(); stallAlarmAt = elapsed; }
-    audio.update(flight.throttle, flight.speed, flight.stalled);
-    if (flight.crashed) {
-      state = 'crashed'; crashTime = elapsed; shake = 1;
-      explode(); audio.crash();
-      showEnd('💥 CRASHED', ['Damage 100% — pesawat hancur di ' + (flight.pos.y <= 2 ? 'laut' : 'terrain') + '.', 'Skor: ' + mission.score + ' pts  •  Waktu: ' + hud.fmtTime(mission.time), 'Tekan R untuk terbang lagi.']);
-    } else if (mission.done) {
-      state = 'complete';
-      const r = mission.result;
-      showEnd('★ MISSION COMPLETE ★', ['Peringkat: ' + r.rank + '  •  Skor: ' + r.total + ' pts', 'Waktu: ' + hud.fmtTime(mission.time) + '  •  Bonus waktu: +' + r.timeBonus, 'Tekan R untuk misi berikutnya, M untuk ganti misi.']);
-      hud.showBanner('★ MISSION COMPLETE ★', 'RANK ' + r.rank + '  •  ' + r.total + ' PTS', 4);
-    }
-    if (flight.fuel <= 0 && state === 'flying' && flight.onGround && flight.speed < 2) {
-      state = 'gameover';
-      showEnd('⛽ OUT OF FUEL', ['Bahan bakar habis di darat.', 'Skor: ' + mission.score + ' pts', 'Tekan R untuk isi ulang & terbang lagi.']);
-    }
-  }
-
-  // Partikel ledakan.
-  if (particleLife > 0) {
-    particleLife -= dt;
-    for (let i = 0; i < PARTICLES; i++) {
-      pPos[i * 3] += pVel[i][0] * dt; pPos[i * 3 + 1] += pVel[i][1] * dt; pPos[i * 3 + 2] += pVel[i][2] * dt;
-      pVel[i][1] -= 22 * dt;
-    }
-    pGeo.attributes.position.needsUpdate = true;
-    pMat.opacity = Math.max(0, particleLife / 1.6);
-  }
-
-  // ---------- Pesawat ----------
-  plane.group.position.copy(flight.pos);
-  plane.group.rotation.set(0, 0, 0);
-  plane.group.rotateY(flight.heading);
-  plane.group.rotateX(-flight.pitch);
-  plane.group.rotateZ(flight.roll);
-  plane.prop.rotation.z += (2 + flight.throttle * 40) * dt;
-  planeLight.position.copy(flight.pos).add(new THREE.Vector3(0, 3, 0));
-  // Lampu nav berkedip.
-  const blink = Math.sin(elapsed * 6) > 0;
-  plane.navL.visible = blink; plane.navR.visible = blink;
-
-  // Jejak contrail hanya saat terbang cepat & tidak di darat.
-  if (state === 'flying' && flight.speed > 70 && !flight.onGround) pushTrailPoint();
-  else trailGeo.setDrawRange(0, 0);
-
-  // ---------- Kamera: chase halus / kokpit ----------
-  const fwd = new THREE.Vector3(-Math.sin(flight.heading), 0, -Math.cos(flight.heading));
-  if (cameraMode === 'cockpit') {
-    // Kamera tepat di depan baling-baling (di luar pesawat): pandangan
-    // bersih ke depan seperti dari kaca kokpit — hidung & baling-baling
-    // tidak lagi menutupi layar, runway & horizon leluasa.
-    const head = new THREE.Vector3(
-      -Math.sin(flight.heading) * Math.cos(flight.pitch),
-      Math.sin(flight.pitch),
-      -Math.cos(flight.heading) * Math.cos(flight.pitch),
-    );
-    const target = flight.pos.clone().add(head.clone().multiplyScalar(10.5)).add(new THREE.Vector3(0, 3.0, 0));
-    // Kokpit menempel di pesawat (tanpa lag): lerp akan membuat kamera
-    // tertinggal di dalam baling-baling saat pesawat melaju.
-    camera.position.copy(target);
-    const look = flight.pos.clone().add(head.clone().multiplyScalar(60)).add(new THREE.Vector3(0, 1.5, 0));
-    camera.lookAt(look);
-    camera.up.set(0, 1, 0);
-  } else {
-    const ideal = flight.pos.clone()
-      .add(fwd.clone().multiplyScalar(-16))
-      .add(new THREE.Vector3(0, 6.5, 0));
-    // Kamera tidak pernah melawan pilot: lerp halus, tanpa snap.
-    camera.position.lerp(ideal, 1 - Math.pow(0.001, dt));
-    const look = flight.pos.clone().add(fwd.clone().multiplyScalar(30)).add(new THREE.Vector3(0, 1, 0));
-    camera.lookAt(look);
-  }
-
-  syncRingVisibility();
-  hud.update(flight, mission, dt);
-  // Guncangan kamera mereda setelah crash.
-  if (shake > 0) {
-    shake = Math.max(0, shake - dt * 0.8);
-    camera.position.x += (Math.random() - 0.5) * shake * 2.4;
-    camera.position.y += (Math.random() - 0.5) * shake * 2.4;
+  updateCamera(dt);
+  if (mission && (state === 'playing' || state === 'complete')) {
+    hud.update(dt, { mission, flight, camera: cameraMode });
   }
   renderer.render(scene, camera);
 
-  // Screenshot siap setelah beberapa frame stabil.
-  if (shotName && !shotReadySent && elapsed > 0.6) {
+  if (shot && frameCount === 5) {
     window.__shotReady = true;
-    shotReadySent = true;
   }
 }
 
-addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-});
+// Debug handle for automated verification (scene graph + flight state).
+window.__meridian = { scene, flight, camera, get mission() { return mission; } };
 
-// Debug/otomasi: state pesawat & status game bisa dibaca dari konsol
-// (dipakai playtest headless; tidak memengaruhi gameplay).
-window.__flight = flight;
-window.__gameState = () => state;
-window.__mission = mission;
-if (shotName) {
-  applyShot(game, shotName);
-  hud.setTitleMode(false);
-  document.getElementById('title').classList.add('hidden');
+if (shot) {
+  setupShot(shot);
 } else {
-  hud.setTitleMode(true);
+  hud.showMenu();
 }
 animate();

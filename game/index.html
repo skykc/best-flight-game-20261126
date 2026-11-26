@@ -4,180 +4,268 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>MERIDIAN SKIES — Best Flight Game</title>
+<title>MERIDIAN SKIES — Golden-Hour Flight</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  html, body { width: 100%; height: 100%; overflow: hidden; background: #2a1a4e;
-    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #fff; }
-  #app, #app canvas { position: absolute; inset: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0a1622;
+    font-family: Arial, Helvetica, sans-serif; color: #fff; }
+  #app, #app canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   .hidden { display: none !important; }
-  .panel { background: rgba(12, 8, 28, 0.72); border: 1px solid rgba(255, 201, 60, 0.35);
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5;
+    text-shadow: 0 2px 6px rgba(0,0,0,.65); }
+  .panel { background: rgba(8, 22, 34, 0.72); border: 1px solid rgba(255,255,255,.22);
     border-radius: 10px; padding: 10px 14px; backdrop-filter: blur(2px); }
-  .label { font-size: 11px; letter-spacing: 2px; color: #ffb066; font-weight: 700; }
 
-  /* ---- HUD atas ---- */
-  #hud { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
-  #hud-topleft { position: absolute; top: 14px; left: 14px; width: 340px; }
-  #hud-mission-name { font-size: 24px; font-weight: 900; color: #ffc93c; letter-spacing: 1px; }
-  #hud-mission-desc { font-size: 12.5px; color: #ffe9c9; margin-top: 4px; line-height: 1.35; }
-  #hud-mission-prog { font-size: 30px; font-weight: 900; color: #fff; margin-top: 6px; }
-  #hud-mission-target { font-size: 14px; color: #9fd8e8; margin-top: 2px; font-weight: 700; }
-  #hud-topright { position: absolute; top: 14px; right: 14px; text-align: right; }
-  #hud-score { font-size: 40px; font-weight: 900; color: #ffc93c; line-height: 1; }
-  #hud-timer { font-size: 26px; font-weight: 800; color: #fff; }
-  #hud-clock { font-size: 14px; color: #ffb066; font-weight: 700; margin-top: 2px; }
+  /* Top-centre mission banner */
+  #banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    text-align: center; min-width: 380px; padding: 8px 22px 10px; }
+  #banner-title { font-size: 34px; font-weight: 900; letter-spacing: 4px; color: #ffd94d; line-height: 1.05; }
+  #banner-sub { font-size: 20px; font-weight: 700; letter-spacing: 2px; margin-top: 2px; }
+  #banner-dots { margin-top: 6px; display: flex; gap: 7px; justify-content: center; }
+  .dot { width: 13px; height: 13px; border-radius: 50%; border: 2px solid #ffd94d; background: transparent; }
+  .dot.on { background: #ffd94d; }
 
-  /* ---- Angka raksasa bawah-kanan: kecepatan ---- */
-  #hud-speedbox { position: absolute; right: 16px; bottom: 16px; text-align: right; }
-  #hud-speed-big { font-size: 84px; font-weight: 900; line-height: 0.9; color: #fff;
-    text-shadow: 0 2px 0 #000, 0 0 18px rgba(255, 150, 60, 0.6); }
-  #hud-speedbox .label { font-size: 13px; }
+  /* Top-left mission panel */
+  #panel-left { position: absolute; top: 12px; left: 12px; width: 250px; }
+  #pl-mission { font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffd94d; }
+  #pl-instruction { font-size: 14px; font-weight: 600; color: #eaf6ff; margin-top: 3px; line-height: 1.3; }
+  #pl-progress { font-size: 30px; font-weight: 900; margin-top: 6px; }
+  #pl-next { font-size: 14px; font-weight: 700; color: #8ec9ff; margin-top: 2px; letter-spacing: 1px; }
 
-  /* ---- Instrumen bawah-tengah: ALT / SPD / HDG ---- */
-  #hud-instruments { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
-    display: flex; gap: 12px; }
-  .instr { min-width: 128px; text-align: center; }
-  .instr .val { font-size: 44px; font-weight: 900; line-height: 1; color: #fff; }
-  .instr .unit { font-size: 11px; color: #ffb066; letter-spacing: 1px; }
+  /* Top-right score */
+  #panel-right { position: absolute; top: 12px; right: 12px; text-align: right; min-width: 190px; }
+  #pr-score-label { font-size: 13px; font-weight: 700; letter-spacing: 3px; color: #cfe8ff; }
+  #pr-score { font-size: 44px; font-weight: 900; line-height: 1; color: #fff; }
+  #pr-time { font-size: 20px; font-weight: 800; color: #ffd94d; margin-top: 2px; }
 
-  /* ---- Kiri-bawah: throttle / fuel / damage ---- */
-  #hud-leftbottom { position: absolute; left: 14px; bottom: 16px; width: 250px; }
+  /* Bottom-left bars */
+  #bars { position: absolute; left: 12px; bottom: 12px; width: 260px; }
   .bar-row { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
-  .bar-row .label { width: 64px; }
-  .bar { flex: 1; height: 14px; background: rgba(255,255,255,0.16); border-radius: 7px; overflow: hidden; }
-  .bar > div { height: 100%; border-radius: 7px; }
-  #hud-thr-fill { background: #ffc93c; width: 0%; }
-  #hud-fuel-fill { background: #39d353; width: 100%; }
-  #hud-fuel-fill.low { background: #ff5a3c; }
-  #hud-dmg-fill { background: #39d353; width: 0%; }
-  #hud-dmg-fill.bad { background: #ff5a3c; }
-  .bar-val { width: 44px; text-align: right; font-weight: 800; font-size: 14px; }
+  .bar-row:first-child { margin-top: 0; }
+  .bar-label { width: 92px; font-size: 13px; font-weight: 800; letter-spacing: 1px; }
+  .bar-track { flex: 1; height: 14px; background: rgba(255,255,255,.18); border-radius: 7px; overflow: hidden; }
+  .bar-fill { height: 100%; width: 100%; border-radius: 7px; background: #3ddc84; transition: width .15s; }
+  .bar-val { width: 44px; text-align: right; font-size: 14px; font-weight: 800; }
 
-  /* ---- Kompas strip tengah-atas ---- */
-  #hud-compass { position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
-    font-size: 15px; font-weight: 700; letter-spacing: 2px; padding: 6px 16px; }
-  #hud-compass span { margin: 0 7px; color: #c9b8e8; }
-  #hud-compass .compass-now { color: #ffc93c; font-size: 20px; }
+  /* Bottom-centre gauges */
+  #gauges { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 10px; }
+  .gauge { width: 132px; text-align: center; padding: 8px 6px 9px; }
+  .gauge .g-label { font-size: 12px; font-weight: 800; letter-spacing: 2px; color: #cfe8ff; }
+  .gauge .g-value { font-size: 32px; font-weight: 900; line-height: 1.1; }
+  .gauge .g-unit { font-size: 12px; font-weight: 700; color: #ffd94d; letter-spacing: 1px; }
 
-  /* ---- Objektif tengah-bawah ---- */
-  #hud-objective { position: absolute; left: 50%; bottom: 118px; transform: translateX(-50%);
-    font-size: 16px; font-weight: 800; color: #ffe9a8; background: rgba(12,8,28,0.72);
-    padding: 6px 16px; border-radius: 8px; border: 1px solid rgba(255,201,60,0.35); white-space: nowrap; }
-  #hud-dist { display: none; }
+  /* Bottom-right big speed */
+  #speed-big { position: absolute; right: 12px; bottom: 12px; font-size: 34px; font-weight: 900;
+    letter-spacing: 1px; background: rgba(8,22,34,.72); border: 1px solid rgba(255,255,255,.22);
+    border-radius: 10px; padding: 10px 18px; color: #fff; }
+  #speed-big span { color: #ffd94d; }
 
-  /* ---- Peringatan ---- */
-  #hud-warn { position: absolute; left: 50%; top: 88px; transform: translateX(-50%);
-    font-size: 20px; font-weight: 900; color: #ff5a3c; background: rgba(40,0,0,0.75);
-    padding: 8px 18px; border-radius: 8px; border: 2px solid #ff5a3c;
-    animation: blink 0.7s steps(2) infinite; white-space: nowrap; }
-  @keyframes blink { 50% { opacity: 0.55; } }
+  /* Stall warning + toast */
+  #warn { position: absolute; top: 34%; left: 50%; transform: translateX(-50%);
+    font-size: 30px; font-weight: 900; letter-spacing: 2px; color: #ff5252;
+    background: rgba(60,0,0,.55); border: 2px solid #ff5252; border-radius: 10px;
+    padding: 10px 22px; opacity: 0; transition: opacity .2s; }
+  #warn.show { opacity: 1; animation: blink .5s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+  #toast { position: absolute; top: 24%; left: 50%; transform: translateX(-50%);
+    font-size: 30px; font-weight: 900; letter-spacing: 2px; color: #ffd94d;
+    opacity: 0; transition: opacity .25s; text-align: center; white-space: nowrap; }
+  #toast.show { opacity: 1; }
 
-  /* ---- Banner tengah ---- */
-  #hud-center { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); text-align: center; }
-  #hud-banner { font-size: 54px; font-weight: 900; color: #ffc93c;
-    text-shadow: 0 3px 0 #000, 0 0 30px rgba(255, 150, 60, 0.8); letter-spacing: 1px; white-space: nowrap; }
-  #hud-banner-sub { font-size: 20px; font-weight: 700; color: #fff; text-shadow: 0 2px 0 #000; margin-top: 4px; }
+  /* Small corner buttons */
+  #corner-btns { position: absolute; right: 12px; bottom: 86px; display: flex; gap: 8px; pointer-events: auto; }
+  #corner-btns button { background: rgba(8,22,34,.72); color: #fff; border: 1px solid rgba(255,255,255,.3);
+    border-radius: 8px; padding: 7px 12px; font-size: 12px; font-weight: 800; letter-spacing: 1px;
+    cursor: pointer; }
+  #corner-btns button:hover { background: rgba(40,70,100,.85); }
 
-  /* ---- Title screen ---- */
-  #title { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
-    background: linear-gradient(180deg, rgba(20,8,40,0.25), rgba(20,8,40,0.78)); pointer-events: none; }
-  #title .card { text-align: center; max-width: 760px; padding: 30px; pointer-events: auto; }
-  #title h1 { font-size: 72px; font-weight: 900; letter-spacing: 3px; color: #ffc93c;
-    text-shadow: 0 4px 0 #7a2e00, 0 0 40px rgba(255,150,60,0.7); }
-  #title h2 { font-size: 20px; color: #ffe9c9; letter-spacing: 4px; margin-top: 2px; }
-  #title p { font-size: 15px; color: #e8dcff; line-height: 1.5; margin-top: 14px; }
-  #title .missions { display: flex; gap: 10px; margin-top: 18px; justify-content: center; }
-  #title .missions div { background: rgba(12,8,28,0.8); border: 1px solid #ffc93c; border-radius: 8px;
-    padding: 10px 12px; font-size: 13px; font-weight: 700; width: 220px; }
-  #title .missions b { color: #ffc93c; font-size: 15px; }
-  #title .keys { margin-top: 18px; font-size: 13.5px; color: #ffb066; line-height: 1.8; }
-  #title .go { margin-top: 16px; font-size: 18px; font-weight: 900; color: #fff;
-    background: #e8641c; display: inline-block; padding: 10px 26px; border-radius: 10px; }
+  /* Cockpit frame (cockpit camera only) */
+  #cockpit { position: fixed; left: 0; right: 0; bottom: 0; height: 168px; z-index: 6; pointer-events: none;
+    background: linear-gradient(to top, #14181d 62%, #232a31 88%, rgba(35,42,49,0) 100%); }
+  #cockpit .dash { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; gap: 18px; align-items: center; }
+  .dial { width: 104px; height: 104px; border-radius: 50%; background: #0d1216;
+    border: 5px solid #3a454f; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; box-shadow: inset 0 0 18px rgba(0,0,0,.8); }
+  .dial .d-label { font-size: 11px; font-weight: 800; letter-spacing: 2px; color: #8ec9ff; }
+  .dial .d-value { font-size: 26px; font-weight: 900; color: #fff; line-height: 1.1; }
+  .dial .d-unit { font-size: 10px; font-weight: 700; color: #ffd94d; }
+  /* Attitude indicator: a rolling sky/ground ball with a fixed mini-plane. */
+  .att-dial { position: relative; overflow: hidden; }
+  .att-ball { position: absolute; left: -25%; top: -25%; width: 150%; height: 150%;
+    border-radius: 50%; transition: transform .12s linear; }
+  .att-sky { position: absolute; left: 0; right: 0; top: 0; height: 50%; background: #2f7fc9; }
+  .att-ground { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #b06a1f; }
+  .att-plane { position: absolute; left: 50%; top: 50%; width: 46px; height: 24px;
+    transform: translate(-50%, -50%); z-index: 2; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
+  .att-label { position: absolute; bottom: 7px; left: 50%; transform: translateX(-50%);
+    font-size: 10px; font-weight: 800; letter-spacing: 2px; color: #8ec9ff; z-index: 2; }
 
-  /* ---- End screen ---- */
-  #end { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
-    background: rgba(12, 4, 24, 0.62); }
-  #end .card { text-align: center; background: rgba(12,8,28,0.88); border: 2px solid #ffc93c;
-    border-radius: 14px; padding: 30px 44px; }
-  #end-title { font-size: 46px; font-weight: 900; color: #ffc93c; }
-  #end-lines { font-size: 18px; color: #fff; line-height: 1.7; margin-top: 10px; }
-  #end .keys { margin-top: 14px; font-size: 14px; color: #ffb066; }
+  /* ---------- Menu ---------- */
+  #menu { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px;
+    background: linear-gradient(to bottom, rgba(10,25,40,.25), rgba(10,25,40,.62)); }
+  #menu-title { font-size: 74px; font-weight: 900; letter-spacing: 10px; color: #fff;
+    text-shadow: 0 4px 24px rgba(0,0,0,.7), 0 0 60px rgba(255,180,80,.5); }
+  #menu-title span { color: #ffd94d; }
+  #menu-sub { font-size: 19px; font-weight: 700; letter-spacing: 4px; color: #ffe9bd;
+    text-shadow: 0 2px 8px rgba(0,0,0,.7); margin-top: -10px; }
+  #cards { display: flex; gap: 16px; margin-top: 8px; }
+  .mission-card { width: 260px; background: rgba(8,22,34,.82); border: 2px solid rgba(255,255,255,.25);
+    border-radius: 14px; padding: 18px; cursor: pointer; text-align: left; color: #fff;
+    transition: transform .12s, border-color .12s; }
+  .mission-card:hover { transform: translateY(-3px); }
+  .mission-card.selected { border-color: #ffd94d; box-shadow: 0 0 0 2px rgba(255,217,77,.5), 0 8px 30px rgba(0,0,0,.5); }
+  .mission-card h3 { font-size: 24px; letter-spacing: 2px; color: #ffd94d; }
+  .mission-card p { font-size: 14px; line-height: 1.45; margin-top: 8px; color: #dfeefc; }
+  .mission-card .key { display: inline-block; margin-top: 12px; font-size: 12px; font-weight: 800;
+    letter-spacing: 2px; background: rgba(255,255,255,.14); border-radius: 6px; padding: 4px 9px; }
+  #start-btn { font-size: 24px; font-weight: 900; letter-spacing: 3px; color: #1a1200;
+    background: #ffd94d; border: none; border-radius: 12px; padding: 16px 54px; cursor: pointer;
+    box-shadow: 0 6px 24px rgba(0,0,0,.45); }
+  #start-btn:hover { background: #ffe27a; }
+  #controls { font-size: 14px; font-weight: 600; color: #eaf6ff; text-align: center; line-height: 1.7;
+    text-shadow: 0 2px 6px rgba(0,0,0,.8); }
+  #controls b { color: #ffd94d; }
 
-  #hud.title-mode #hud-instruments, #hud.title-mode #hud-leftbottom,
-  #hud.title-mode #hud-speedbox, #hud.title-mode #hud-objective,
-  #hud.title-mode #hud-topleft, #hud.title-mode #hud-topright { display: none; }
+  /* ---------- Complete / failed / paused ---------- */
+  .overlay { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; text-align: center;
+    background: rgba(8, 20, 32, 0.45); }
+  .overlay h2 { font-size: 58px; font-weight: 900; letter-spacing: 6px; color: #ffd94d;
+    text-shadow: 0 4px 20px rgba(0,0,0,.7); }
+  .overlay h2.red { color: #ff6b5e; }
+  .rank { font-size: 120px; font-weight: 900; line-height: 1; text-shadow: 0 6px 30px rgba(0,0,0,.8); }
+  .rank-s { color: #ffd94d; } .rank-a { color: #3ddc84; } .rank-b { color: #8ec9ff; } .rank-c { color: #cfd8dc; }
+  #c-score { font-size: 52px; font-weight: 900; }
+  #c-mission { font-size: 20px; font-weight: 800; letter-spacing: 3px; color: #cfe8ff; }
+  #c-stats { font-size: 18px; font-weight: 600; color: #eaf6ff; }
+  #c-stats b { color: #ffd94d; }
+  .overlay .btn-row { display: flex; gap: 12px; margin-top: 8px; }
+  .overlay button { font-size: 18px; font-weight: 900; letter-spacing: 2px; cursor: pointer;
+    border-radius: 10px; padding: 13px 30px; border: none; }
+  .btn-gold { background: #ffd94d; color: #1a1200; }
+  .btn-ghost { background: rgba(255,255,255,.16); color: #fff; border: 1px solid rgba(255,255,255,.4) !important; }
+  #f-reason { font-size: 20px; font-weight: 700; color: #ffd7d2; max-width: 560px; line-height: 1.5; }
+  #paused h2 { color: #fff; }
 </style>
 </head>
 <body>
 <div id="app"></div>
 
-<div id="hud">
-  <div id="hud-topleft" class="panel">
-    <div class="label">MISSION</div>
-    <div id="hud-mission-name">RING RUN</div>
-    <div id="hud-mission-desc">Terbang melewati 8 ring emas berurutan.</div>
-    <div id="hud-mission-prog">0 / 8</div>
-    <div id="hud-mission-target">▸ RING 1</div>
+<!-- In-game HUD -->
+<div id="hud" class="hidden">
+  <div id="banner" class="panel">
+    <div id="banner-title">RING RUN</div>
+    <div id="banner-sub">RING 1 OF 8 • 00:00</div>
+    <div id="banner-dots"></div>
   </div>
-  <div id="hud-topright" class="panel">
-    <div class="label">SCORE</div>
-    <div id="hud-score">00000</div>
-    <div id="hud-timer">00:00</div>
-    <div id="hud-clock">18:40</div>
+  <div id="panel-left" class="panel">
+    <div id="pl-mission">RING RUN</div>
+    <div id="pl-instruction">Fly through the gold rings in order</div>
+    <div id="pl-progress">0 / 8</div>
+    <div id="pl-next">NEXT: RING 1</div>
   </div>
-  <div id="hud-compass" class="panel"></div>
-  <div id="hud-warn" class="hidden"></div>
-  <div id="hud-center" class="hidden">
-    <div id="hud-banner"></div>
-    <div id="hud-banner-sub"></div>
+  <div id="panel-right" class="panel">
+    <div id="pr-score-label">SCORE</div>
+    <div id="pr-score">0</div>
+    <div id="pr-time">00:00</div>
   </div>
-  <div id="hud-objective">TARGET: RING 1 — 0 m</div>
-  <div id="hud-dist"></div>
-  <div id="hud-instruments">
-    <div class="instr panel"><div class="label">ALTITUDE</div><div class="val" id="hud-alt">0</div><div class="unit">FEET</div></div>
-    <div class="instr panel"><div class="label">AIRSPEED</div><div class="val" id="hud-spd">0</div><div class="unit">KNOTS</div></div>
-    <div class="instr panel"><div class="label">HEADING</div><div class="val" id="hud-hdg">000</div><div class="unit">DEGREES</div></div>
+  <div id="bars" class="panel">
+    <div class="bar-row"><span class="bar-label">THROTTLE</span><div class="bar-track"><div class="bar-fill" id="bar-thr-fill"></div></div><span class="bar-val" id="bar-thr-val">0%</span></div>
+    <div class="bar-row"><span class="bar-label">FUEL</span><div class="bar-track"><div class="bar-fill" id="bar-fuel-fill"></div></div><span class="bar-val" id="bar-fuel-val">100%</span></div>
+    <div class="bar-row"><span class="bar-label">HULL</span><div class="bar-track"><div class="bar-fill" id="bar-dmg-fill"></div></div><span class="bar-val" id="bar-dmg-val">100%</span></div>
   </div>
-  <div id="hud-leftbottom" class="panel">
-    <div class="bar-row"><span class="label">THROTTLE</span><div class="bar"><div id="hud-thr-fill"></div></div><span class="bar-val" id="hud-thr-val">0%</span></div>
-    <div class="bar-row"><span class="label">FUEL</span><div class="bar"><div id="hud-fuel-fill"></div></div><span class="bar-val" id="hud-fuel-val">100%</span></div>
-    <div class="bar-row"><span class="label">DAMAGE</span><div class="bar"><div id="hud-dmg-fill"></div></div><span class="bar-val" id="hud-dmg-val">0%</span></div>
+  <div id="gauges">
+    <div class="gauge panel"><div class="g-label">ALTITUDE</div><div class="g-value" id="g-alt">0</div><div class="g-unit">FEET</div></div>
+    <div class="gauge panel"><div class="g-label">AIRSPEED</div><div class="g-value" id="g-spd">0</div><div class="g-unit">KNOTS</div></div>
+    <div class="gauge panel"><div class="g-label">HEADING</div><div class="g-value" id="g-hdg">000</div><div class="g-unit">DEGREES</div></div>
   </div>
-  <div id="hud-speedbox">
-    <div class="label">KNOTS</div>
-    <div id="hud-speed-big">0</div>
-  </div>
-</div>
-
-<div id="title">
-  <div class="card">
-    <h1>MERIDIAN SKIES</h1>
-    <h2>GOLDEN-HOUR FLIGHT OVER MERIDIAN ISLAND</h2>
-    <p>Terbang di atas pulau Meridian saat matahari terbenam. Kuasai throttle &amp; belokan,
-       kelola fuel, dan selesaikan misi sebelum senja habis.</p>
-    <div class="missions">
-      <div><b>[1] RING RUN</b><br>8 ring emas berurutan</div>
-      <div><b>[2] ISLAND TOUR</b><br>5 landmark pulau</div>
-      <div><b>[3] RUNWAY LANDING</b><br>Mendarat mulus di runway 09</div>
-    </div>
-    <div class="keys">
-      W / S — throttle &nbsp;•&nbsp; ↑ ↓ — pitch &nbsp;•&nbsp; ← → — roll/belok<br>
-      Q / E — rudder &nbsp;•&nbsp; C — kamera (chase / kokpit) &nbsp;•&nbsp; R — restart &nbsp;•&nbsp; M — ganti misi<br>
-      Fuel ring HIJAU = +25 fuel &nbsp;•&nbsp; Jangan stall di bawah 100 knot!
-    </div>
-    <div class="go">TEKAN ENTER UNTUK TERBANG ✈</div>
+  <div id="speed-big"><span id="speed-num">0</span> KNOTS</div>
+  <div id="warn"></div>
+  <div id="toast"></div>
+  <div id="corner-btns">
+    <button id="btn-camera">COCKPIT CAM</button>
+    <button id="btn-mute">SOUND ON</button>
+    <button id="btn-pause">PAUSE</button>
   </div>
 </div>
 
-<div id="end" class="hidden">
-  <div class="card">
-    <div id="end-title">MISSION COMPLETE</div>
-    <div id="end-lines"></div>
-    <div class="keys">R — terbang lagi &nbsp;•&nbsp; M — ganti misi &nbsp;•&nbsp; 1/2/3 — pilih misi</div>
+<!-- Cockpit dashboard (cockpit camera only) -->
+<div id="cockpit" class="hidden">
+  <div class="dash">
+    <div class="dial"><span class="d-label">ALT</span><span class="d-value" id="c-alt">0</span><span class="d-unit">FEET</span></div>
+    <div class="dial att-dial">
+      <div class="att-ball" id="att-ball"><div class="att-sky"></div><div class="att-ground"></div></div>
+      <svg class="att-plane" viewBox="0 0 48 22" aria-hidden="true"><path d="M22 1 h4 v7 h16 v4 h-16 v4 h6 v3 h-16 v-3 h6 v-4 h-16 v-4 h16 z" fill="#ffd94d"/></svg>
+      <span class="att-label">ATT</span>
+    </div>
+    <div class="dial"><span class="d-label">SPEED</span><span class="d-value" id="c-spd">0</span><span class="d-unit">KNOTS</span></div>
+    <div class="dial"><span class="d-label">HDG</span><span class="d-value" id="c-hdg">000</span><span class="d-unit">DEG</span></div>
   </div>
+</div>
+
+<!-- Main menu -->
+<div id="menu">
+  <div id="menu-title">MERIDIAN <span>SKIES</span></div>
+  <div id="menu-sub">GOLDEN-HOUR FLIGHT OVER THE ISLANDS</div>
+  <div id="cards">
+    <button class="mission-card selected" data-mission="ring">
+      <h3>RING RUN</h3>
+      <p>Fly through all 8 gold rings along the lagoon. Follow the glowing guide ribbon — fast and clean wins the S rank.</p>
+      <span class="key">PRESS 1</span>
+    </button>
+    <button class="mission-card" data-mission="tour">
+      <h3>ISLAND TOUR</h3>
+      <p>Visit all 5 island beacons. Fly close to each glowing pillar, from Palm Cove to Meridian Isle.</p>
+      <span class="key">PRESS 2</span>
+    </button>
+    <button class="mission-card" data-mission="land">
+      <h3>RUNWAY LANDING</h3>
+      <p>Line up with the island runway, slow down, and touch down gently. A smooth landing is worth the most.</p>
+      <span class="key">PRESS 3</span>
+    </button>
+  </div>
+  <button id="start-btn">TAKE OFF</button>
+  <div id="controls">
+    <b>W/S</b> pitch &nbsp;•&nbsp; <b>A/D</b> bank &amp; turn &nbsp;•&nbsp; <b>SHIFT / CTRL</b> throttle &nbsp;•&nbsp;
+    <b>C</b> camera &nbsp;•&nbsp; <b>P</b> pause &nbsp;•&nbsp; <b>R</b> restart &nbsp;•&nbsp; <b>M</b> sound
+  </div>
+</div>
+
+<!-- Mission complete -->
+<div id="complete" class="overlay hidden">
+  <h2>MISSION COMPLETE</h2>
+  <div id="c-mission">RING RUN</div>
+  <div id="c-rank" class="rank rank-s">S</div>
+  <div id="c-score">0</div>
+  <div id="c-stats"></div>
+  <div class="btn-row">
+    <button id="again-btn" class="btn-gold">FLY AGAIN</button>
+    <button id="menu-btn" class="btn-ghost">MENU</button>
+  </div>
+</div>
+
+<!-- Crashed -->
+<div id="failed" class="overlay hidden">
+  <h2 class="red">MISSION FAILED</h2>
+  <div id="f-reason"></div>
+  <div class="btn-row">
+    <button id="retry-btn" class="btn-gold">TRY AGAIN</button>
+    <button id="f-menu-btn" class="btn-ghost">MENU</button>
+  </div>
+</div>
+
+<!-- Paused -->
+<div id="paused" class="overlay hidden">
+  <h2>PAUSED</h2>
+  <div id="c-stats">Press P to resume</div>
 </div>
 
 <script src="vendor/three.min.js"></script>
-<script type="module" src="src/main.js"></script>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>

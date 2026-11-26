@@ -1,90 +1,78 @@
-// MERIDIAN SKIES — config.js
-// Satu sumber kebenaran untuk konstanta dunia, RNG deterministik,
-// dan fungsi ketinggian terrain (dipakai world.js untuk mesh dan
-// physics.js untuk tabrakan — jadi keduanya selalu sepakat).
+// MERIDIAN SKIES — shared tuning and world layout.
+// All distances in metres, speeds in m/s, angles in radians.
+// The world is a bright golden-hour archipelago: the plane starts south and
+// flies north (-Z) along a turquoise lagoon toward a chain of gold rings.
 
-export const WORLD = {
-  size: 2600,          // lebar pulau (meter)
-  seaLevel: 0,
-  runwayY: 8,          // ketinggian permukaan runway
-  runwayX: 0,
-  runwayZ0: 140,       // ujung selatan runway
-  runwayZ1: 560,       // ujung utara runway
-  runwayWidth: 36,
-  maxAlt: 900,
+export const CONFIG = {
+  maxSpeed: 88, // m/s at full throttle (~171 knots)
+  stallSpeed: 26, // m/s — below this the wing stops lifting
+  stallWarnSpeed: 33, // m/s — warning band above the stall
+  maxBank: 0.62, // ~35 degrees of bank
+  maxPitch: 0.38, // ~22 degrees of pitch
+  throttleRate: 0.55, // throttle change per second
+  fuelDrain: 0.22, // fuel percent per second at full throttle
+  ringRadius: 14, // gold ring torus radius
+  ringPass: 11, // pass if the plane comes within this of the ring centre
+  tourRadius: 70, // fly within this of a landmark beacon to visit it
+  parTime: { ring: 150, tour: 210, land: 180 }, // seconds, for the time bonus
+  rank: {
+    ring: { s: 11500, a: 9500, b: 7500 },
+    tour: { s: 10500, a: 8800, b: 7000 },
+    land: { s: 9500, a: 7800, b: 6000 },
+  },
 };
 
-export const PLANE = {
-  stallSpeed: 52,      // m/s — di bawah ini sayap kehilangan lift
-  cruiseSpeed: 95,
-  maxSpeed: 150,
-  minSpeed: 0,
-  accel: 26,           // m/s^2 pada throttle penuh
-  drag: 0.10,          // koefisien drag
-  pitchRate: 0.55,     // rad/s pada kecepatan penuh
-  rollRate: 1.5,
-  yawRate: 0.35,
-  turnLiftLoss: 0.9,   // belok tajam di kecepatan tinggi membuang lift
-  fuelMax: 100,
-  fuelBurn: 0.55,      // per detik pada throttle penuh
-  fuelBurnIdle: 0.12,
-  damageGround: 55,    // damage saat menghantam tanah keras
-};
+// Islands: name, centre (x, z), radius, height. The sea is y = 0.
+export const ISLANDS = [
+  { name: 'PALM COVE', x: -260, z: -420, r: 150, h: 26 },
+  { name: 'TURTLE BAY', x: 320, z: -640, r: 170, h: 30 },
+  { name: 'CORAL POINT', x: -320, z: -900, r: 140, h: 24 },
+  { name: 'SUNSET ISLE', x: 380, z: -1080, r: 190, h: 34 },
+  { name: 'LAGOON KEY', x: -180, z: -1300, r: 160, h: 28 },
+  { name: 'HERON ROCK', x: 260, z: -1560, r: 150, h: 26 },
+  { name: 'MERIDIAN ISLE', x: -40, z: -1750, r: 200, h: 30 },
+  { name: 'AIRFIELD ISLE', x: 650, z: -700, r: 260, h: 22 },
+  { name: 'WEST REEF', x: -650, z: -700, r: 180, h: 28 },
+  { name: 'FAR ATOLL', x: 750, z: -1500, r: 200, h: 32 },
+];
 
-export const MISSIONS = {
-  ringCount: 8,
-  tourCount: 5,
-  landingMaxSink: 6,   // m/s — lebih cepat dari ini = hard landing
-  landingMaxSpeed: 75,
-  scoreRing: 250,
-  scoreCheckpoint: 400,
-  scoreLanding: 1000,
-  timeBonusPerSec: 5,
-};
+// Ring Run: 8 gold rings in a gentle S-curve north along the lagoon.
+export const RINGS = [
+  { x: 0, y: 120, z: -300 },
+  { x: 60, y: 140, z: -520 },
+  { x: -80, y: 110, z: -720 },
+  { x: 40, y: 150, z: -950 },
+  { x: 180, y: 130, z: -1150 },
+  { x: 60, y: 160, z: -1380 },
+  { x: -120, y: 120, z: -1580 },
+  { x: 0, y: 140, z: -1800 },
+];
 
-// RNG deterministik (mulberry32) — dunia sama di setiap run/seed.
-export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+// Island Tour: the five landmark islands, in visit order.
+export const LANDMARKS = ['PALM COVE', 'TURTLE BAY', 'CORAL POINT', 'SUNSET ISLE', 'MERIDIAN ISLE'];
+
+// Runway Landing: a strip on top of Airfield Isle, running east-west.
+export const RUNWAY = { x: 650, z: -700, y: 24, length: 320, width: 26 };
+
+// Where every mission starts: south of ring 1, facing north (-Z).
+export const START = { x: 0, y: 130, z: -180, heading: Math.PI };
+
+// Sun low in the north-west sky so the cover shot looks into the glow.
+export const SUN = { x: -900, y: 430, z: -2800 };
+
+export function formatTime(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function smoothstep(a, b, x) {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
+export function knots(ms) {
+  return Math.round(ms * 1.944);
 }
 
-// Ketinggian terrain (meter) pada (x, z). Laut = 0, pantai rendah,
-// bukit di tengah, dua gunung besar di barat-laut dan timur.
-export function heightAt(x, z) {
-  const d = Math.hypot(x, z);
-  const island = Math.max(0, 1 - Math.pow(d / 1150, 2));
-  let h = 0;
-  h += 58 * island * island * Math.abs(Math.sin(x * 0.004 + 1.7) * Math.cos(z * 0.0035 - 0.6));
-  h += 26 * island * Math.abs(Math.sin(x * 0.011 + 0.4) * Math.sin(z * 0.009 + 2.0));
-  h += 12 * island * Math.sin(x * 0.021) * Math.cos(z * 0.017);
-  const m1 = Math.exp(-((x + 520) * (x + 520) + (z + 480) * (z + 480)) / (2 * 230 * 230));
-  const m2 = Math.exp(-((x - 540) * (x - 540) + (z - 380) * (z - 380)) / (2 * 190 * 190));
-  h += 175 * m1 + 128 * m2;
-  h = h * island + (-6) * (1 - island); // dasar laut di luar pulau
-  // Ratakan koridor runway + koridor pendekatan dari selatan,
-  // supaya runway terlihat saat final approach (dan bisa didarati).
-  const rx = smoothstep(70, 30, Math.abs(x - WORLD.runwayX));
-  const rz = smoothstep(120, 170, z) * smoothstep(720, 670, z);
-  const rw = Math.min(rx, rz);
-  h = h * (1 - rw) + WORLD.runwayY * rw;
-  return h;
+export function feet(m) {
+  return Math.round(m * 3.281);
 }
 
-// Heading (radian, 0 = ke -Z / utara) -> vektor arah datar.
-export function headingVector(heading) {
-  return { x: -Math.sin(heading), z: -Math.cos(heading) };
+export function degrees(rad) {
+  return Math.round(((rad * 180) / Math.PI % 360 + 360) % 360);
 }
-
-export function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
-export function lerp(a, b, t) { return a + (b - a) * t; }
-export function fmt(n, digits = 0) { return n.toFixed(digits); }
