@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>MERIDIAN SKIES — Best Flight Game</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #2a1a4e;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #fff; }
+  #app, #app canvas { position: absolute; inset: 0; }
+  .hidden { display: none !important; }
+  .panel { background: rgba(12, 8, 28, 0.72); border: 1px solid rgba(255, 201, 60, 0.35);
+    border-radius: 10px; padding: 10px 14px; backdrop-filter: blur(2px); }
+  .label { font-size: 11px; letter-spacing: 2px; color: #ffb066; font-weight: 700; }
+
+  /* ---- HUD atas ---- */
+  #hud { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+  #hud-topleft { position: absolute; top: 14px; left: 14px; width: 340px; }
+  #hud-mission-name { font-size: 24px; font-weight: 900; color: #ffc93c; letter-spacing: 1px; }
+  #hud-mission-desc { font-size: 12.5px; color: #ffe9c9; margin-top: 4px; line-height: 1.35; }
+  #hud-mission-prog { font-size: 30px; font-weight: 900; color: #fff; margin-top: 6px; }
+  #hud-mission-target { font-size: 14px; color: #9fd8e8; margin-top: 2px; font-weight: 700; }
+  #hud-topright { position: absolute; top: 14px; right: 14px; text-align: right; }
+  #hud-score { font-size: 40px; font-weight: 900; color: #ffc93c; line-height: 1; }
+  #hud-timer { font-size: 26px; font-weight: 800; color: #fff; }
+  #hud-clock { font-size: 14px; color: #ffb066; font-weight: 700; margin-top: 2px; }
+
+  /* ---- Angka raksasa bawah-kanan: kecepatan ---- */
+  #hud-speedbox { position: absolute; right: 16px; bottom: 16px; text-align: right; }
+  #hud-speed-big { font-size: 84px; font-weight: 900; line-height: 0.9; color: #fff;
+    text-shadow: 0 2px 0 #000, 0 0 18px rgba(255, 150, 60, 0.6); }
+  #hud-speedbox .label { font-size: 13px; }
+
+  /* ---- Instrumen bawah-tengah: ALT / SPD / HDG ---- */
+  #hud-instruments { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+    display: flex; gap: 12px; }
+  .instr { min-width: 128px; text-align: center; }
+  .instr .val { font-size: 44px; font-weight: 900; line-height: 1; color: #fff; }
+  .instr .unit { font-size: 11px; color: #ffb066; letter-spacing: 1px; }
+
+  /* ---- Kiri-bawah: throttle / fuel / damage ---- */
+  #hud-leftbottom { position: absolute; left: 14px; bottom: 16px; width: 250px; }
+  .bar-row { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
+  .bar-row .label { width: 64px; }
+  .bar { flex: 1; height: 14px; background: rgba(255,255,255,0.16); border-radius: 7px; overflow: hidden; }
+  .bar > div { height: 100%; border-radius: 7px; }
+  #hud-thr-fill { background: #ffc93c; width: 0%; }
+  #hud-fuel-fill { background: #39d353; width: 100%; }
+  #hud-fuel-fill.low { background: #ff5a3c; }
+  #hud-dmg-fill { background: #39d353; width: 0%; }
+  #hud-dmg-fill.bad { background: #ff5a3c; }
+  .bar-val { width: 44px; text-align: right; font-weight: 800; font-size: 14px; }
+
+  /* ---- Kompas strip tengah-atas ---- */
+  #hud-compass { position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    font-size: 15px; font-weight: 700; letter-spacing: 2px; padding: 6px 16px; }
+  #hud-compass span { margin: 0 7px; color: #c9b8e8; }
+  #hud-compass .compass-now { color: #ffc93c; font-size: 20px; }
+
+  /* ---- Objektif tengah-bawah ---- */
+  #hud-objective { position: absolute; left: 50%; bottom: 118px; transform: translateX(-50%);
+    font-size: 16px; font-weight: 800; color: #ffe9a8; background: rgba(12,8,28,0.72);
+    padding: 6px 16px; border-radius: 8px; border: 1px solid rgba(255,201,60,0.35); white-space: nowrap; }
+  #hud-dist { display: none; }
+
+  /* ---- Peringatan ---- */
+  #hud-warn { position: absolute; left: 50%; top: 88px; transform: translateX(-50%);
+    font-size: 20px; font-weight: 900; color: #ff5a3c; background: rgba(40,0,0,0.75);
+    padding: 8px 18px; border-radius: 8px; border: 2px solid #ff5a3c;
+    animation: blink 0.7s steps(2) infinite; white-space: nowrap; }
+  @keyframes blink { 50% { opacity: 0.55; } }
+
+  /* ---- Banner tengah ---- */
+  #hud-center { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); text-align: center; }
+  #hud-banner { font-size: 54px; font-weight: 900; color: #ffc93c;
+    text-shadow: 0 3px 0 #000, 0 0 30px rgba(255, 150, 60, 0.8); letter-spacing: 1px; white-space: nowrap; }
+  #hud-banner-sub { font-size: 20px; font-weight: 700; color: #fff; text-shadow: 0 2px 0 #000; margin-top: 4px; }
+
+  /* ---- Title screen ---- */
+  #title { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(180deg, rgba(20,8,40,0.25), rgba(20,8,40,0.78)); pointer-events: none; }
+  #title .card { text-align: center; max-width: 760px; padding: 30px; pointer-events: auto; }
+  #title h1 { font-size: 72px; font-weight: 900; letter-spacing: 3px; color: #ffc93c;
+    text-shadow: 0 4px 0 #7a2e00, 0 0 40px rgba(255,150,60,0.7); }
+  #title h2 { font-size: 20px; color: #ffe9c9; letter-spacing: 4px; margin-top: 2px; }
+  #title p { font-size: 15px; color: #e8dcff; line-height: 1.5; margin-top: 14px; }
+  #title .missions { display: flex; gap: 10px; margin-top: 18px; justify-content: center; }
+  #title .missions div { background: rgba(12,8,28,0.8); border: 1px solid #ffc93c; border-radius: 8px;
+    padding: 10px 12px; font-size: 13px; font-weight: 700; width: 220px; }
+  #title .missions b { color: #ffc93c; font-size: 15px; }
+  #title .keys { margin-top: 18px; font-size: 13.5px; color: #ffb066; line-height: 1.8; }
+  #title .go { margin-top: 16px; font-size: 18px; font-weight: 900; color: #fff;
+    background: #e8641c; display: inline-block; padding: 10px 26px; border-radius: 10px; }
+
+  /* ---- End screen ---- */
+  #end { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+    background: rgba(12, 4, 24, 0.62); }
+  #end .card { text-align: center; background: rgba(12,8,28,0.88); border: 2px solid #ffc93c;
+    border-radius: 14px; padding: 30px 44px; }
+  #end-title { font-size: 46px; font-weight: 900; color: #ffc93c; }
+  #end-lines { font-size: 18px; color: #fff; line-height: 1.7; margin-top: 10px; }
+  #end .keys { margin-top: 14px; font-size: 14px; color: #ffb066; }
+
+  #hud.title-mode #hud-instruments, #hud.title-mode #hud-leftbottom,
+  #hud.title-mode #hud-speedbox, #hud.title-mode #hud-objective,
+  #hud.title-mode #hud-topleft, #hud.title-mode #hud-topright { display: none; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="hud">
+  <div id="hud-topleft" class="panel">
+    <div class="label">MISSION</div>
+    <div id="hud-mission-name">RING RUN</div>
+    <div id="hud-mission-desc">Terbang melewati 8 ring emas berurutan.</div>
+    <div id="hud-mission-prog">0 / 8</div>
+    <div id="hud-mission-target">▸ RING 1</div>
+  </div>
+  <div id="hud-topright" class="panel">
+    <div class="label">SCORE</div>
+    <div id="hud-score">00000</div>
+    <div id="hud-timer">00:00</div>
+    <div id="hud-clock">18:40</div>
+  </div>
+  <div id="hud-compass" class="panel"></div>
+  <div id="hud-warn" class="hidden"></div>
+  <div id="hud-center" class="hidden">
+    <div id="hud-banner"></div>
+    <div id="hud-banner-sub"></div>
+  </div>
+  <div id="hud-objective">TARGET: RING 1 — 0 m</div>
+  <div id="hud-dist"></div>
+  <div id="hud-instruments">
+    <div class="instr panel"><div class="label">ALTITUDE</div><div class="val" id="hud-alt">0</div><div class="unit">FEET</div></div>
+    <div class="instr panel"><div class="label">AIRSPEED</div><div class="val" id="hud-spd">0</div><div class="unit">KNOTS</div></div>
+    <div class="instr panel"><div class="label">HEADING</div><div class="val" id="hud-hdg">000</div><div class="unit">DEGREES</div></div>
+  </div>
+  <div id="hud-leftbottom" class="panel">
+    <div class="bar-row"><span class="label">THROTTLE</span><div class="bar"><div id="hud-thr-fill"></div></div><span class="bar-val" id="hud-thr-val">0%</span></div>
+    <div class="bar-row"><span class="label">FUEL</span><div class="bar"><div id="hud-fuel-fill"></div></div><span class="bar-val" id="hud-fuel-val">100%</span></div>
+    <div class="bar-row"><span class="label">DAMAGE</span><div class="bar"><div id="hud-dmg-fill"></div></div><span class="bar-val" id="hud-dmg-val">0%</span></div>
+  </div>
+  <div id="hud-speedbox">
+    <div class="label">KNOTS</div>
+    <div id="hud-speed-big">0</div>
+  </div>
+</div>
+
+<div id="title">
+  <div class="card">
+    <h1>MERIDIAN SKIES</h1>
+    <h2>GOLDEN-HOUR FLIGHT OVER MERIDIAN ISLAND</h2>
+    <p>Terbang di atas pulau Meridian saat matahari terbenam. Kuasai throttle &amp; belokan,
+       kelola fuel, dan selesaikan misi sebelum senja habis.</p>
+    <div class="missions">
+      <div><b>[1] RING RUN</b><br>8 ring emas berurutan</div>
+      <div><b>[2] ISLAND TOUR</b><br>5 landmark pulau</div>
+      <div><b>[3] RUNWAY LANDING</b><br>Mendarat mulus di runway 09</div>
+    </div>
+    <div class="keys">
+      W / S — throttle &nbsp;•&nbsp; ↑ ↓ — pitch &nbsp;•&nbsp; ← → — roll/belok<br>
+      Q / E — rudder &nbsp;•&nbsp; C — kamera (chase / kokpit) &nbsp;•&nbsp; R — restart &nbsp;•&nbsp; M — ganti misi<br>
+      Fuel ring HIJAU = +25 fuel &nbsp;•&nbsp; Jangan stall di bawah 100 knot!
+    </div>
+    <div class="go">TEKAN ENTER UNTUK TERBANG ✈</div>
+  </div>
+</div>
+
+<div id="end" class="hidden">
+  <div class="card">
+    <div id="end-title">MISSION COMPLETE</div>
+    <div id="end-lines"></div>
+    <div class="keys">R — terbang lagi &nbsp;•&nbsp; M — ganti misi &nbsp;•&nbsp; 1/2/3 — pilih misi</div>
+  </div>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
